@@ -29,13 +29,13 @@ interface Snapshot {
 /* ─── Config ─────────────────────────────────────────── */
 
 const DIFF: Record<Difficulty, { depth: number; noise: number; label: string; icon: string }> = {
-  beginner:     { depth: 2, noise: 500, label: "Beginner",     icon: "🟢" },
-  intermediate: { depth: 4, noise: 0,   label: "Intermediate", icon: "🟡" },
-  advanced:     { depth: 6, noise: 0,   label: "Advanced",     icon: "🔴" },
-  master:       { depth: 8, noise: 0,   label: "Master",       icon: "💀" },
+  beginner:     { depth: 3, noise: 500, label: "Beginner",     icon: "🟢" },
+  intermediate: { depth: 5, noise: 0,   label: "Intermediate", icon: "🟡" },
+  advanced:     { depth: 8, noise: 0,   label: "Advanced",     icon: "🔴" },
+  master:       { depth: 10, noise: 0,  label: "Master",       icon: "💀" },
 };
 
-const ANALYSIS_DEPTH = 8;
+const ANALYSIS_DEPTH = 12;
 
 /* ─── State ──────────────────────────────────────────── */
 
@@ -56,6 +56,7 @@ const S = {
   hoverCol: -1,
   lastDrop: null as { r: number; c: number } | null,
   showReport: false,
+  undoStack: [] as { entries: HistoryEntry[]; snaps: Snapshot[] }[],
 };
 
 /* ─── Worker ─────────────────────────────────────────── */
@@ -237,12 +238,17 @@ function gameAreaHTML(
     </div>
 
     <div class="nav-row">
+      ${gameOver ? `
       <div class="nav-controls">
         <button type="button" id="nav-first" title="First move">⏮</button>
         <button type="button" id="nav-prev" title="Previous move">◀</button>
         <button type="button" id="nav-next" title="Next move">▶</button>
         <button type="button" id="nav-last" title="Last move">⏭</button>
-      </div>
+      </div>` : `
+      <div class="nav-controls">
+        <button type="button" id="btn-undo" title="Undo last move" ${canUndo() ? '' : 'disabled'}>↩ Undo</button>
+        <button type="button" id="btn-redo" title="Redo" ${S.undoStack.length ? '' : 'disabled'}>Redo ↪</button>
+      </div>`}
       <div class="controls">
         <button type="button" id="btn-new">New Game</button>
         ${gameOver && !S.showReport ? '<button type="button" id="btn-show-report">Game Report</button>' : ""}
@@ -374,11 +380,15 @@ function bind() {
     render();
   });
 
-  // Navigation
+  // Navigation (review mode)
   document.getElementById("nav-first")?.addEventListener("click", () => nav(0));
   document.getElementById("nav-prev")?.addEventListener("click", () => nav(S.revIdx - 1));
   document.getElementById("nav-next")?.addEventListener("click", () => nav(S.revIdx + 1));
   document.getElementById("nav-last")?.addEventListener("click", () => nav(S.snaps.length - 1));
+
+  // Undo / Redo (play mode)
+  document.getElementById("btn-undo")?.addEventListener("click", undo);
+  document.getElementById("btn-redo")?.addEventListener("click", redo);
 
   // Click move history entry
   app.querySelectorAll<HTMLDivElement>("[data-snap]").forEach((el) =>
@@ -429,6 +439,11 @@ function updateGhost() {
 
 // Keyboard navigation
 document.addEventListener("keydown", (e) => {
+  if (S.phase === "playing" && !S.analyzing && !S.aiThinking && S.current === HUMAN) {
+    if (e.key === "ArrowLeft" || e.key === "z") { e.preventDefault(); undo(); }
+    if (e.key === "ArrowRight" || e.key === "y") { e.preventDefault(); redo(); }
+    return;
+  }
   if (S.phase !== "review" || S.showReport) return;
   if (e.key === "ArrowLeft") { e.preventDefault(); nav(S.revIdx - 1); }
   if (e.key === "ArrowRight") { e.preventDefault(); nav(S.revIdx + 1); }
@@ -440,6 +455,75 @@ function nav(idx: number) {
   if (S.phase !== "review") return;
   S.revIdx = Math.max(0, Math.min(idx, S.snaps.length - 1));
   S.lastDrop = null;
+  render();
+}
+
+/* ─── Undo / Redo ────────────────────────────────────── */
+
+function canUndo(): boolean {
+  if (S.phase !== "playing" || S.analyzing || S.aiThinking || S.current !== HUMAN) return false;
+  // Need at least one human move to undo
+  return S.history.some((e) => e.player === HUMAN);
+}
+
+function undo() {
+  if (!canUndo()) return;
+
+  // Pop moves back to the previous human-turn state:
+  // Undo pairs of (human + AI response). If AI went first, also undo the lone AI opening.
+  const undoneEntries: HistoryEntry[] = [];
+  const undoneSnaps: Snapshot[] = [];
+
+  // Pop last AI move (if exists)
+  if (S.history.length > 0 && S.history[S.history.length - 1].player === AI) {
+    undoneEntries.unshift(S.history.pop()!);
+    undoneSnaps.unshift(S.snaps.pop()!);
+  }
+  // Pop last human move
+  if (S.history.length > 0 && S.history[S.history.length - 1].player === HUMAN) {
+    undoneEntries.unshift(S.history.pop()!);
+    undoneSnaps.unshift(S.snaps.pop()!);
+  }
+
+  if (undoneEntries.length === 0) return;
+
+  S.undoStack.push({ entries: undoneEntries, snaps: undoneSnaps });
+
+  // Restore board from the last remaining snapshot
+  const lastSnap = S.snaps[S.snaps.length - 1];
+  S.board = cloneBoard(lastSnap.board);
+  S.eval = lastSnap.evalScore;
+  S.lastDrop = null;
+  S.winning = [];
+  S.current = HUMAN;
+
+  // Update last analysis display
+  const lastHuman = [...S.history].reverse().find((e) => e.player === HUMAN);
+  S.lastAnalysis = lastHuman?.player === HUMAN ? lastHuman.analysis : null;
+
+  render();
+}
+
+function redo() {
+  if (S.phase !== "playing" || S.analyzing || S.aiThinking || S.undoStack.length === 0) return;
+
+  const { entries, snaps } = S.undoStack.pop()!;
+  for (let i = 0; i < entries.length; i++) {
+    S.history.push(entries[i]);
+    S.snaps.push(snaps[i]);
+  }
+
+  // Restore board from the last snapshot
+  const lastSnap = S.snaps[S.snaps.length - 1];
+  S.board = cloneBoard(lastSnap.board);
+  S.eval = lastSnap.evalScore;
+  S.lastDrop = null;
+  S.current = HUMAN;
+
+  // Update last analysis display
+  const lastHuman = [...S.history].reverse().find((e) => e.player === HUMAN);
+  S.lastAnalysis = lastHuman?.player === HUMAN ? lastHuman.analysis : null;
+
   render();
 }
 
@@ -459,12 +543,14 @@ function reset() {
   S.hoverCol = -1;
   S.lastDrop = null;
   S.showReport = false;
+  S.undoStack = [];
 }
 
 function startGame() {
   reset();
   S.current = S.humanFirst ? HUMAN : AI;
   S.phase = "playing";
+  wCall("clearTT", { board: [] }); // clear transposition table for fresh game
   render();
   if (S.current === AI) doAiMove();
 }
@@ -496,6 +582,7 @@ async function onHumanCol(col: number) {
 
   const entry: HistoryEntry = { player: HUMAN, col, row, analysis };
   S.history.push(entry);
+  S.undoStack = []; // new move clears redo history
 
   if (analysis) S.eval = analysis.chosenScore;
   S.snaps.push({ board: cloneBoard(S.board), evalScore: S.eval, entry });

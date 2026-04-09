@@ -1,5 +1,5 @@
 import { type Board, type Cell, ROWS, COLS } from "./game";
-import { chooseAiMove, analyzeHumanMove, evaluatePosition } from "./ai";
+import { chooseAiMove, analyzeHumanMove, evaluatePosition, clearTT } from "./ai";
 
 function rebuildBoard(flat: number[]): Board {
   const board: Board = [];
@@ -46,6 +46,11 @@ self.onmessage = function (e: MessageEvent) {
         action: "evaluate",
         score,
       });
+      break;
+    }
+    case "clearTT": {
+      clearTT();
+      (self as unknown as Worker).postMessage({ id: msg.id, action: "clearTT" });
       break;
     }
   }

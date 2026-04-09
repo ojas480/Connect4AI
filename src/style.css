@@ -219,7 +219,7 @@ header p { margin: 0; color: var(--muted); font-size: .95rem; }
 }
 .nav-controls { display: flex; gap: .35rem; }
 .nav-controls button {
-  width: 38px; height: 34px; font-size: 1rem; padding: 0;
+  min-width: 38px; height: 34px; font-size: .85rem; padding: 0 .65rem;
   display: flex; align-items: center; justify-content: center;
 }
 .controls { display: flex; flex-wrap: wrap; gap: .6rem; }

@@ -7,16 +7,30 @@ import {
   applyMove,
   undoMove,
   legalColumns,
-  winner,
   isFull,
   checkWinnerFrom,
   cloneBoard,
+  boardKey,
 } from "./game";
 
 export const WIN_SCORE = 1_000_000;
 
 /** Full-ply search depth (each ply = one move). */
-export const DEFAULT_DEPTH = 8;
+export const DEFAULT_DEPTH = 10;
+
+/* ─── Transposition Table ────────────────────────────── */
+
+interface TTEntry {
+  score: number;
+  depth: number;
+  flag: "exact" | "lower" | "upper";
+}
+
+const tt = new Map<string, TTEntry>();
+
+export function clearTT(): void {
+  tt.clear();
+}
 
 const COLUMN_ORDER = [3, 2, 4, 1, 5, 0, 6];
 
@@ -110,16 +124,26 @@ function minimax(
   beta: number,
   maximizingForAi: boolean
 ): number {
-  const w = winner(board);
-  if (w === AI) return WIN_SCORE + depth;
-  if (w === HUMAN) return -WIN_SCORE - depth;
+  /* ── TT probe ── */
+  const key = boardKey(board, maximizingForAi ? AI : HUMAN);
+  const hit = tt.get(key);
+  if (hit && hit.depth >= depth) {
+    if (hit.flag === "exact") return hit.score;
+    if (hit.flag === "lower") alpha = Math.max(alpha, hit.score);
+    if (hit.flag === "upper") beta = Math.min(beta, hit.score);
+    if (alpha >= beta) return hit.score;
+  }
+
   if (isFull(board)) return 0;
   if (depth === 0) return evaluatePosition(board);
 
+  const alphaOrig = alpha;
+  const betaOrig = beta;
   const cols = sortColumns(legalColumns(board));
+  let best: number;
 
   if (maximizingForAi) {
-    let best = -Infinity;
+    best = -Infinity;
     for (const col of cols) {
       const row = applyMove(board, col, AI);
       if (row < 0) continue;
@@ -134,24 +158,31 @@ function minimax(
       alpha = Math.max(alpha, childScore);
       if (beta <= alpha) break;
     }
-    return best;
+  } else {
+    best = Infinity;
+    for (const col of cols) {
+      const row = applyMove(board, col, HUMAN);
+      if (row < 0) continue;
+      let childScore: number;
+      if (checkWinnerFrom(board, row, col, HUMAN)) {
+        childScore = -WIN_SCORE - (depth - 1);
+      } else {
+        childScore = minimax(board, depth - 1, alpha, beta, true);
+      }
+      undoMove(board, col);
+      best = Math.min(best, childScore);
+      beta = Math.min(beta, childScore);
+      if (beta <= alpha) break;
+    }
   }
 
-  let best = Infinity;
-  for (const col of cols) {
-    const row = applyMove(board, col, HUMAN);
-    if (row < 0) continue;
-    let childScore: number;
-    if (checkWinnerFrom(board, row, col, HUMAN)) {
-      childScore = -WIN_SCORE - (depth - 1);
-    } else {
-      childScore = minimax(board, depth - 1, alpha, beta, true);
-    }
-    undoMove(board, col);
-    best = Math.min(best, childScore);
-    beta = Math.min(beta, childScore);
-    if (beta <= alpha) break;
-  }
+  /* ── TT store ── */
+  let flag: TTEntry["flag"];
+  if (best <= alphaOrig) flag = "upper";
+  else if (best >= betaOrig) flag = "lower";
+  else flag = "exact";
+  tt.set(key, { score: best, depth, flag });
+
   return best;
 }
 
@@ -228,9 +259,9 @@ export function analyzeHumanPosition(board: Board, depth = DEFAULT_DEPTH): Map<n
 
 function classifyMove(evalLoss: number, accuracy: number): MoveAnalysis["classification"] {
   if (evalLoss <= 0) return "best";
-  if (accuracy >= 92) return "excellent";
-  if (accuracy >= 75) return "good";
-  if (accuracy >= 45) return "inaccuracy";
+  if (accuracy >= 85) return "excellent";
+  if (accuracy >= 60) return "good";
+  if (accuracy >= 30) return "inaccuracy";
   return "blunder";
 }
 
@@ -255,7 +286,7 @@ export function analyzeHumanMove(
   const evalLoss = Math.max(0, chosenScore - bestScore);
   const bestCols = cols.filter((c) => scoresByCol.get(c) === bestScore);
 
-  const scale = 3500;
+  const scale = 150;
   const accuracyPercent = Math.max(0, Math.min(100, 100 * Math.exp(-evalLoss / scale)));
 
   return {
