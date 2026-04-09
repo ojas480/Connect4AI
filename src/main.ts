@@ -444,7 +444,7 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight" || e.key === "y") { e.preventDefault(); redo(); }
     return;
   }
-  if (S.phase !== "review" || S.showReport) return;
+  if (S.phase !== "review") return;
   if (e.key === "ArrowLeft") { e.preventDefault(); nav(S.revIdx - 1); }
   if (e.key === "ArrowRight") { e.preventDefault(); nav(S.revIdx + 1); }
   if (e.key === "Home") { e.preventDefault(); nav(0); }
@@ -453,6 +453,7 @@ document.addEventListener("keydown", (e) => {
 
 function nav(idx: number) {
   if (S.phase !== "review") return;
+  S.showReport = false; // dismiss report and enter review mode
   S.revIdx = Math.max(0, Math.min(idx, S.snaps.length - 1));
   S.lastDrop = null;
   render();
