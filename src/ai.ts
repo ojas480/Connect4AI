@@ -155,10 +155,20 @@ function minimax(
   return best;
 }
 
-export function chooseAiMove(board: Board, depth = DEFAULT_DEPTH): number {
+function gaussianRandom(): number {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+}
+
+export function chooseAiMove(
+  board: Board,
+  depth = DEFAULT_DEPTH,
+  noise = 0
+): { col: number; score: number } {
   const cols = sortColumns(legalColumns(board));
-  let bestCol = cols[0] ?? 3;
-  let bestScore = -Infinity;
+  const results: { col: number; score: number }[] = [];
   for (const col of cols) {
     const row = applyMove(board, col, AI);
     if (row < 0) continue;
@@ -169,12 +179,16 @@ export function chooseAiMove(board: Board, depth = DEFAULT_DEPTH): number {
       score = minimax(board, depth - 1, -Infinity, Infinity, false);
     }
     undoMove(board, col);
-    if (score > bestScore) {
-      bestScore = score;
-      bestCol = col;
+    if (noise > 0 && Math.abs(score) < WIN_SCORE) {
+      score += gaussianRandom() * noise;
     }
+    results.push({ col, score });
   }
-  return bestCol;
+  let best = results[0] ?? { col: 3, score: 0 };
+  for (const r of results) {
+    if (r.score > best.score) best = r;
+  }
+  return best;
 }
 
 export type MoveAnalysis = {
