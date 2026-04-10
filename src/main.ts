@@ -90,10 +90,13 @@ function evalPct(score: number): number {
 }
 
 function fmtEval(score: number): string {
-  if (score >= WIN_SCORE) return "AI";
-  if (score <= -WIN_SCORE) return "YOU";
-  const v = score / 100;
-  return (v >= 0 ? "+" : "") + v.toFixed(1);
+  if (score >= WIN_SCORE) return "-M";
+  if (score <= -WIN_SCORE) return "+M";
+  
+  // Invert the internal score so Human (Red, P1) is positive and AI (Gold, P2) is negative
+  // This matches chess conventions where White (P1) is positive and Black (P2) is negative.
+  const displayScore = -score / 100; 
+  return (displayScore >= 0 ? "+" : "") + displayScore.toFixed(1);
 }
 
 function avgAcc(): number | null {
@@ -150,27 +153,30 @@ function render() {
       <aside class="side">
         ${S.showReport ? reportPanelHTML(w, avg) : ""}
 
-        <div class="panel">
-          <h3>Session Accuracy</h3>
-          <div class="summary-row">
-            <span>Avg. move quality</span>
-            <strong>${avg === null ? "—" : avg.toFixed(1) + "%"}</strong>
+        <div class="accuracy-header">
+          <div class="acc-box">
+            <span class="acc-val">${avg === null ? "—" : avg.toFixed(1) + "%"}</span>
+            <span class="acc-lbl">Accuracy</span>
           </div>
-          <p class="depth-note">100 % = engine-best at depth ${ANALYSIS_DEPTH}</p>
         </div>
 
         <div class="panel">
-          <h3>Last Move Review</h3>
+          <h3>Analysis</h3>
           <div class="last-analysis">
             ${revAnalysis ? analysisHTML(revAnalysis) : (S.lastAnalysis ? analysisHTML(S.lastAnalysis) : '<span class="muted">Play a move to see analysis.</span>')}
           </div>
         </div>
 
-        <div class="panel">
-          <h3>Move History</h3>
+        <div class="panel" style="flex:1;min-height:0;">
+          <h3>Moves</h3>
           <div class="move-list" id="move-list">
             ${S.history.length === 0 ? '<span class="muted">No moves yet.</span>' : S.history.map(historyLineHTML).join("")}
           </div>
+        </div>
+
+        <div class="engine-footer">
+          <span>Engine · depth ${ANALYSIS_DEPTH}</span>
+          <span class="eval-display">${fmtEval(snap ? snap.evalScore : S.eval)}</span>
         </div>
       </aside>
     </div>`;
@@ -230,10 +236,28 @@ function gameAreaHTML(
         <span class="eval-edge-label bot">YOU</span>
       </div>
       <div class="board-container">
-        <div class="ghost-row" id="ghost-row">
-          ${Array.from({ length: COLS }, (_, c) => `<div class="ghost-cell" data-col="${c}"></div>`).join("")}
+        <div class="player-profile ai-profile">
+          <div class="avatar">🤖</div>
+          <div class="name-info">
+            <span class="name">AI Engine</span>
+            <span class="rating">(${dc.label})</span>
+          </div>
         </div>
-        <div class="board" id="board"></div>
+
+        <div class="board-area">
+          <div class="ghost-row" id="ghost-row">
+            ${Array.from({ length: COLS }, (_, c) => `<div class="ghost-cell" data-col="${c}"></div>`).join("")}
+          </div>
+          <div class="board" id="board"></div>
+        </div>
+
+        <div class="player-profile human-profile">
+          <div class="avatar">👤</div>
+          <div class="name-info">
+            <span class="name">You</span>
+            <span class="rating">(Human)</span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -275,19 +299,20 @@ function historyLineHTML(e: HistoryEntry, i: number): string {
   const isActive = S.phase === "review" && S.revIdx === i + 1;
   if (e.player === AI) {
     return `<div class="move-entry${isActive ? " active" : ""}" data-snap="${i + 1}">
-      <div class="line1"><span>${n}. AI</span><span>col ${CL(e.col)}</span></div>
+      <div class="line1"><span>${n}. AI</span><span style="color:var(--text-muted)">col ${CL(e.col)}</span></div>
     </div>`;
   }
   const a = e.analysis;
   const cls = a?.classification ?? "good";
-  const acc = a ? a.accuracyPercent.toFixed(0) + "%" : "—";
+  const badge = a ? `<span class="move-badge ${cls}">${cls}</span>` : "";
+  const acc = a ? a.accuracyPercent.toFixed(0) + "%" : "";
   const missed = a && !a.bestCols.includes(a.chosenCol) && a.bestCols.length
     ? `<div class="missed">Best: ${fmtBest(a.bestCols)}</div>` : "";
   return `
     <div class="move-entry ${cls}${isActive ? " active" : ""}" data-snap="${i + 1}">
-      <div class="line1"><span>${n}. You</span><span class="acc">${acc}</span></div>
-      <div class="line1" style="margin-top:2px;color:var(--muted);font-size:.72rem">
-        <span>col ${CL(e.col)}</span>
+      <div class="line1">
+        <span>${n}. You · col ${CL(e.col)}</span>
+        <span style="display:flex;align-items:center;gap:4px">${badge} ${acc ? `<span class="acc">${acc}</span>` : ""}</span>
       </div>
       ${missed}
     </div>`;
